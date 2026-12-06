@@ -1,5 +1,25 @@
 export type JobType = 'bcs' | 'bank' | 'govt' | 'private';
 
+export type OptionLetter = 'A' | 'B' | 'C' | 'D';
+
+/**
+ * Raw BCS MCQ row schema matching user's CSV dataset columns:
+ * SL, Subject, Question, Option A, Option B, Option C, Option D,
+ * Correct Option, Correct Answer, Detailed Explanation
+ */
+export interface BcsMcqRow {
+  SL: number;
+  Subject: string;
+  Question: string;
+  'Option A': string;
+  'Option B': string;
+  'Option C': string;
+  'Option D': string;
+  'Correct Option': OptionLetter;
+  'Correct Answer': string;
+  'Detailed Explanation': string;
+}
+
 export interface QuizCategory {
   id: string;
   title: string;
@@ -14,18 +34,21 @@ export interface QuizCategory {
 
 export interface QuizOption {
   id: string;
-  label: 'A' | 'B' | 'C' | 'D';
+  label: OptionLetter;
   text: string;
 }
 
 export interface QuizQuestion {
   id: string;
-  subject: 'bangla' | 'english' | 'gk' | 'math';
+  sl: number;
+  subject: string;
   subjectNameBn: string;
   questionNumber: number;
   question: string;
   options: QuizOption[];
+  correctOption: OptionLetter;
   correctOptionId: string;
+  correctAnswer: string;
   explanation: string;
   marks: number;
 }
@@ -33,28 +56,33 @@ export interface QuizQuestion {
 export interface QuizPayload {
   id: string;
   title: string;
+  fileName?: string;
   category: JobType;
   description: string;
+  subjects: string[];
   totalMarks: number;
   negativeMarkPerWrong: number;
   timeLimitSeconds: number;
-  questions: Omit<QuizQuestion, 'correctOptionId' | 'explanation'>[];
+  questions: Omit<QuizQuestion, 'correctOption' | 'correctOptionId' | 'correctAnswer' | 'explanation'>[];
 }
 
 export interface SubmitQuizRequest {
   quizId: string;
-  answers: Record<string, string>; // questionId -> optionId
+  answers: Record<string, string>; // questionId -> optionId ('opt-a'..'opt-d') or OptionLetter
   timeSpentSeconds: number;
 }
 
 export interface QuestionReviewItem {
   questionId: string;
+  sl: number;
   questionNumber: number;
-  subject: 'bangla' | 'english' | 'gk' | 'math';
+  subject: string;
   subjectNameBn: string;
   question: string;
   selectedOptionId: string | null;
+  correctOption: OptionLetter;
   correctOptionId: string;
+  correctAnswer: string;
   isCorrect: boolean;
   isSkipped: boolean;
   explanation: string;

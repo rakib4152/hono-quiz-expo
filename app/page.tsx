@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   QueryClient,
   QueryClientProvider,
@@ -13,8 +13,6 @@ import {
   Smartphone,
   GraduationCap,
   Landmark,
-  Building2,
-  Briefcase,
   Play,
   Trophy,
   Share2,
@@ -22,6 +20,7 @@ import {
   Flame,
   Clock,
   Users,
+  ChevronLeft,
   ChevronRight,
   ArrowLeft,
   CheckCircle2,
@@ -30,28 +29,37 @@ import {
   RotateCcw,
   Sparkles,
   Award,
-  Wallet,
   LogIn,
   UserPlus,
-  Copy,
   Check,
   BookOpen,
   Terminal,
   FileCode,
   LayoutGrid,
-  Gift,
-  Search,
+  Upload,
+  FileSpreadsheet,
+  Download,
+  Lock,
 } from 'lucide-react';
 import type {
   QuizCategory,
   QuizPayload,
+  QuizQuestion,
   SubmitQuizRequest,
   SubmitQuizResponse,
   MeritStudent,
-  FacebookFriend,
   UserProfile,
   JobType,
+  QuestionReviewItem,
 } from '@/src/types/quiz';
+import { MarkdownText } from '@/src/components/MarkdownText';
+import {
+  DEFAULT_BCS_MCQ_ROWS,
+  bcsRowsToQuizQuestions,
+  extractUniqueSubjects,
+  evaluateBcsQuiz,
+  parseBcsCsv,
+} from '@/src/data/bcsMcqData';
 
 const clientQueryClient = new QueryClient({
   defaultOptions: {
@@ -81,20 +89,114 @@ export default function MobileShowcasePage() {
   );
 }
 
+interface CustomCsvQuiz {
+  fileName: string;
+  questions: QuizQuestion[];
+  subjects: string[];
+}
+
+function buildSampleBcsCsv(): string {
+  const headers = [
+    'SL',
+    'Subject',
+    'Question',
+    'Option A',
+    'Option B',
+    'Option C',
+    'Option D',
+    'Correct Option',
+    'Correct Answer',
+    'Detailed Explanation',
+  ];
+  const escapeCell = (val: string | number) => {
+    const str = String(val ?? '');
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  const lines = [
+    headers.join(','),
+    ...DEFAULT_BCS_MCQ_ROWS.map((row) =>
+      [
+        row.SL,
+        row.Subject,
+        row.Question,
+        row['Option A'],
+        row['Option B'],
+        row['Option C'],
+        row['Option D'],
+        row['Correct Option'],
+        row['Correct Answer'],
+        row['Detailed Explanation'],
+      ]
+        .map(escapeCell)
+        .join(',')
+    ),
+  ];
+  return lines.join('\n');
+}
+
 function JobQuizApp() {
-  const [activeScreen, setActiveScreen] = useState<ScreenId>('home');
+  const [activeScreen, setActiveScreen] = useState<ScreenId>('quiz');
   const [activeTab, setActiveTab] = useState<'simulator' | 'wireframe' | 'api-explorer' | 'files'>('simulator');
-  const [activeQuizId, setActiveQuizId] = useState<string>('bank');
+  const [activeQuizId, setActiveQuizId] = useState<string>('bcs');
   const [lastSubmission, setLastSubmission] = useState<SubmitQuizResponse | null>(null);
+  const [customCsvQuiz, setCustomCsvQuiz] = useState<CustomCsvQuiz | null>(null);
+  const [csvError, setCsvError] = useState<string | null>(null);
+  const [quizSessionKey, setQuizSessionKey] = useState<number>(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleCsvFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCsvError(null);
+
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const text = typeof ev.target?.result === 'string' ? ev.target.result : '';
+      const rows = parseBcsCsv(text);
+      if (rows.length === 0) {
+        setCsvError(
+          'Could not parse any questions. Ensure headers include SL, Subject, Question, Option A-D, Correct Option, Detailed Explanation.'
+        );
+        return;
+      }
+      const questions = bcsRowsToQuizQuestions(rows, 'csv');
+      const subjects = extractUniqueSubjects(questions);
+      setCustomCsvQuiz({
+        fileName: file.name,
+        questions,
+        subjects,
+      });
+      setQuizSessionKey((k) => k + 1);
+      setActiveScreen('quiz');
+    };
+    reader.readAsText(file, 'utf-8');
+    e.target.value = '';
+  };
+
+  const handleDownloadSampleCsv = () => {
+    const csvContent = buildSampleBcsCsv();
+    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '47th_BCS_Preliminary_MCQ.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   // Wireframe 9 screens list matching the exact 3x3 layout in the user's sketch
   const SCREENS_METADATA: { id: ScreenId; title: string; subtitle: string; row: number; col: number }[] = [
     { id: 'login', title: '1. Login Screen', subtitle: 'Auth Screen (Name, Email, G/F)', row: 1, col: 1 },
     { id: 'register', title: '2. Register Screen', subtitle: 'Name, Institution, Job Type', row: 1, col: 2 },
     { id: 'home', title: '3. Home Screen', subtitle: 'Hero Area, ক্যাটাগরি (BCS/Bank)', row: 1, col: 3 },
-    { id: 'quiz', title: '4. Quiz Screen', subtitle: 'Bank/BCS Exam (Q.1, Q.2, A/B/C/D)', row: 2, col: 1 },
+    { id: 'quiz', title: '4. Quiz Screen', subtitle: 'BCS Feed, 120M Timer, Subject Chips', row: 2, col: 1 },
     { id: 'result', title: '5. Result Screen', subtitle: 'Pie Chart (Correct/Wrong/Skipped)', row: 2, col: 2 },
-    { id: 'attempted', title: '6. Attempted Screen', subtitle: 'বাংলা/ইংরেজি/GK Tabs, Correct vs Wrong', row: 2, col: 3 },
+    { id: 'attempted', title: '6. Attempted Screen', subtitle: 'বাংলা/Eng/GK/Math, Correct vs Wrong', row: 2, col: 3 },
     { id: 'merit', title: '7. Merit List Screen', subtitle: '1., 2., 3., 4. Live Rank List', row: 3, col: 1 },
     { id: 'affiliate', title: '8. Affiliate Screen', subtitle: 'Refer to a friend & FB Friend list', row: 3, col: 2 },
     { id: 'settings', title: '9. Settings Screen', subtitle: 'Name, Attempted quiz, Total M., Affiliate tk', row: 3, col: 3 },
@@ -231,13 +333,17 @@ function JobQuizApp() {
 
                     {activeScreen === 'quiz' && (
                       <SimulatorQuizScreen
+                        key={`${activeQuizId}-${customCsvQuiz?.fileName || 'api'}-${quizSessionKey}`}
                         quizId={activeQuizId}
+                        customQuiz={customCsvQuiz}
                         onBack={() => setActiveScreen('home')}
                         onComplete={(result) => {
                           setLastSubmission(result);
-                          setActiveScreen('result');
                           confetti({ particleCount: 70, spread: 60, origin: { y: 0.6 } });
                         }}
+                        onOpenResult={() => setActiveScreen('result')}
+                        onOpenAttempted={() => setActiveScreen('attempted')}
+                        onRetake={() => setQuizSessionKey((k) => k + 1)}
                       />
                     )}
 
@@ -247,7 +353,10 @@ function JobQuizApp() {
                         result={lastSubmission}
                         onViewAttempted={() => setActiveScreen('attempted')}
                         onViewMerit={() => setActiveScreen('merit')}
-                        onRetake={() => setActiveScreen('quiz')}
+                        onRetake={() => {
+                          setQuizSessionKey((k) => k + 1);
+                          setActiveScreen('quiz');
+                        }}
                         onGoHome={() => setActiveScreen('home')}
                       />
                     )}
@@ -331,8 +440,90 @@ function JobQuizApp() {
               </div>
             </div>
 
-            {/* Right Column: Screen Switcher + Sketch Reference */}
+            {/* Right Column: BCS CSV Data Loader + Screen Switcher + Sketch Reference */}
             <div className="lg:col-span-6 space-y-6">
+              {/* BCS MCQ CSV Dataset Loader */}
+              <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl">
+                <div className="flex items-start justify-between gap-3 mb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-white">BCS MCQ CSV Dataset</h2>
+                      <p className="text-[11px] text-slate-400">
+                        Schema: SL, Subject, Question, Option A–D, Correct Option, Detailed Explanation
+                      </p>
+                    </div>
+                  </div>
+
+                  {customCsvQuiz && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomCsvQuiz(null);
+                        setCsvError(null);
+                        setQuizSessionKey((k) => k + 1);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-[11px] font-semibold text-slate-300 hover:text-white shrink-0"
+                    >
+                      Reset Default
+                    </button>
+                  )}
+                </div>
+
+                <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 mb-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider block">
+                      Active Source
+                    </span>
+                    <span className="text-xs font-bold text-emerald-400 truncate block">
+                      {customCsvQuiz
+                        ? customCsvQuiz.fileName
+                        : '47th_BCS_Preliminary_MCQ.csv (Built-in)'}
+                    </span>
+                    <span className="text-[11px] text-slate-400 block mt-0.5">
+                      {customCsvQuiz
+                        ? `${customCsvQuiz.questions.length} Questions • Subjects: ${customCsvQuiz.subjects.join(', ')}`
+                        : '15 Questions • Subjects: বাংলা, Eng, GK, Math, Science, ICT, Mental Ability • BCS +1 / -0.5'}
+                    </span>
+                  </div>
+                </div>
+
+                {csvError && (
+                  <p className="text-[11px] text-rose-400 bg-rose-950/30 border border-rose-500/30 rounded-xl px-3 py-2 mb-3">
+                    {csvError}
+                  </p>
+                )}
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={handleCsvFileUpload}
+                  className="hidden"
+                />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex-1 min-w-[160px] py-2 px-3.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Upload Your BCS .CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadSampleCsv}
+                    className="py-2 px-3.5 bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-200 font-semibold rounded-xl text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Sample CSV</span>
+                  </button>
+                </div>
+              </div>
+
               {/* Screen Selector Grid */}
               <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl">
                 <div className="flex items-center justify-between mb-4">
@@ -751,25 +942,53 @@ function SimulatorHomeScreen({
 }
 
 // -------------------------------------------------------------
-// Screen 4: Quiz Screen
+// Screen 4: Mobile-First BCS Quiz Screen (4-Part Layout)
+// 1. Top Header & Right-Aligned Countdown Timer Pill
+// 2. Horizontal Scrollable Dynamic Subject Filter Bar
+// 3. Continuous Vertical FlatList-Style Question Feed (Hidden Explanations until Submit)
+// 4. Sticky Bottom Navigation Bar (< | Submit | >)
 // -------------------------------------------------------------
 function SimulatorQuizScreen({
   quizId,
+  customQuiz,
   onBack,
   onComplete,
+  onOpenResult,
+  onOpenAttempted,
+  onRetake,
 }: {
   quizId: string;
+  customQuiz: CustomCsvQuiz | null;
   onBack: () => void;
   onComplete: (res: SubmitQuizResponse) => void;
+  onOpenResult: () => void;
+  onOpenAttempted: () => void;
+  onRetake: () => void;
 }) {
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [selectedSubject, setSelectedSubject] = useState<string>('All');
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [timeLeft, setTimeLeft] = useState(180);
-  const [timeSpent, setTimeSpent] = useState(0);
-  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [timeLeft, setTimeLeft] = useState<number>(7200); // 120M = 120:00
+  const [isSubmitted, setIsSubmitted] = useState<boolean>(false);
+  const [submissionResult, setSubmissionResult] = useState<SubmitQuizResponse | null>(null);
+  const [showSubmitConfirm, setShowSubmitConfirm] = useState<boolean>(false);
+  const [showExitConfirm, setShowExitConfirm] = useState<boolean>(false);
+
+  const feedScrollRef = useRef<HTMLDivElement | null>(null);
+  const subjectBarRef = useRef<HTMLDivElement | null>(null);
+  const pillRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const dragStateRef = useRef<{ isDown: boolean; startX: number; scrollLeft: number; dragged: boolean }>({
+    isDown: false,
+    startX: 0,
+    scrollLeft: 0,
+    dragged: false,
+  });
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(true);
+  const initialDurationRef = useRef<number>(7200);
 
   const { data } = useQuery<{ quiz: QuizPayload }>({
     queryKey: ['quiz', quizId],
+    enabled: !customQuiz,
     queryFn: async () => {
       const res = await fetch(`/api/quizzes/${quizId}`);
       const json = await res.json();
@@ -777,9 +996,37 @@ function SimulatorQuizScreen({
     },
   });
 
-  const quiz = data?.quiz;
-  const questions = quiz?.questions || [];
-  const currentQ = questions[currentIndex];
+  const quizTitle = customQuiz
+    ? customQuiz.fileName
+    : data?.quiz?.fileName || data?.quiz?.title || 'Quiz';
+
+  const questions = useMemo(() => {
+    if (customQuiz) return customQuiz.questions;
+    return data?.quiz?.questions || [];
+  }, [customQuiz, data?.quiz?.questions]);
+
+  const subjectTabs = useMemo(() => {
+    const dynamic = customQuiz
+      ? customQuiz.subjects
+      : data?.quiz?.subjects || extractUniqueSubjects(questions);
+    return ['All', ...dynamic];
+  }, [customQuiz, data?.quiz?.subjects, questions]);
+
+  const filteredQuestions = useMemo(() => {
+    if (selectedSubject === 'All') return questions;
+    return questions.filter((q) => q.subject === selectedSubject);
+  }, [questions, selectedSubject]);
+
+  const answeredCount = useMemo(() => Object.keys(answers).length, [answers]);
+
+  // Live countdown timer — stops immediately when submitted
+  useEffect(() => {
+    if (isSubmitted || questions.length === 0) return;
+    const timer = setInterval(() => {
+      setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isSubmitted, questions.length]);
 
   const submitMutation = useMutation<SubmitQuizResponse, Error, SubmitQuizRequest>({
     mutationFn: async (payload) => {
@@ -792,27 +1039,126 @@ function SimulatorQuizScreen({
       return json.data;
     },
     onSuccess: (result) => {
+      setIsSubmitted(true);
+      setSubmissionResult(result);
       onComplete(result);
+      feedScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     },
   });
 
-  const handleSelectOption = (optId: string) => {
-    if (!currentQ) return;
+  const handleSelectOption = (questionId: string, optionId: string) => {
+    if (isSubmitted) return; // Locked after submission
     setAnswers((prev) => ({
       ...prev,
-      [currentQ.id]: optId,
+      [questionId]: optionId,
     }));
   };
 
-  const handleFinish = () => {
+  const handleConfirmSubmit = () => {
+    setShowSubmitConfirm(false);
+    const timeSpentSeconds = Math.max(1, initialDurationRef.current - timeLeft);
+
+    if (customQuiz) {
+      const localResult = evaluateBcsQuiz({
+        quizId: 'custom-csv',
+        title: customQuiz.fileName,
+        questions: customQuiz.questions,
+        answers,
+        timeSpentSeconds,
+        negativeMarkPerWrong: 0.5,
+      });
+      setIsSubmitted(true);
+      setSubmissionResult(localResult);
+      onComplete(localResult);
+      feedScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     submitMutation.mutate({
       quizId,
       answers,
-      timeSpentSeconds: timeSpent,
+      timeSpentSeconds,
     });
   };
 
-  if (!quiz || !currentQ) {
+  const updateSubjectScrollHints = () => {
+    const el = subjectBarRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  };
+
+  const handleSubjectSelect = (subject: string) => {
+    setSelectedSubject(subject);
+    feedScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    pillRefs.current[subject]?.scrollIntoView({
+      behavior: 'smooth',
+      inline: 'center',
+      block: 'nearest',
+    });
+  };
+
+  const handleSubjectWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const el = subjectBarRef.current;
+    if (!el) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      el.scrollLeft += e.deltaY;
+      updateSubjectScrollHints();
+    }
+  };
+
+  const handleSubjectMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = subjectBarRef.current;
+    if (!el) return;
+    dragStateRef.current = {
+      isDown: true,
+      startX: e.pageX - el.offsetLeft,
+      scrollLeft: el.scrollLeft,
+      dragged: false,
+    };
+  };
+
+  const handleSubjectMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = subjectBarRef.current;
+    if (!el || !dragStateRef.current.isDown) return;
+    const x = e.pageX - el.offsetLeft;
+    const walk = x - dragStateRef.current.startX;
+    if (Math.abs(walk) > 5) {
+      dragStateRef.current.dragged = true;
+    }
+    el.scrollLeft = dragStateRef.current.scrollLeft - walk;
+    updateSubjectScrollHints();
+  };
+
+  const handleSubjectMouseUpOrLeave = () => {
+    dragStateRef.current.isDown = false;
+  };
+
+  const handlePrevSubjectOrScrollUp = () => {
+    const idx = subjectTabs.indexOf(selectedSubject);
+    if (idx > 0) {
+      handleSubjectSelect(subjectTabs[idx - 1]);
+    } else {
+      feedScrollRef.current?.scrollBy({ top: -320, behavior: 'smooth' });
+    }
+  };
+
+  const handleNextSubjectOrScrollDown = () => {
+    const idx = subjectTabs.indexOf(selectedSubject);
+    if (idx >= 0 && idx < subjectTabs.length - 1) {
+      handleSubjectSelect(subjectTabs[idx + 1]);
+    } else {
+      feedScrollRef.current?.scrollBy({ top: 320, behavior: 'smooth' });
+    }
+  };
+
+  const formatTimer = (secs: number) => {
+    const mins = Math.floor(secs / 60);
+    const remSecs = secs % 60;
+    return `${mins}:${remSecs.toString().padStart(2, '0')}`;
+  };
+
+  if (questions.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center text-xs text-slate-400">
         Loading Question Paper...
@@ -820,125 +1166,448 @@ function SimulatorQuizScreen({
     );
   }
 
-  const selectedOptionId = answers[currentQ.id];
+  const currentTabIdx = subjectTabs.indexOf(selectedSubject);
+  const reviewMap = new Map<string, QuestionReviewItem>(
+    (submissionResult?.review || []).map((r) => [r.questionId, r])
+  );
 
   return (
-    <div className="flex-1 flex flex-col bg-slate-950 overflow-y-auto select-none relative">
-      {/* Top Navbar matching sketch: "Bank" (Category Title) */}
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-900 bg-slate-950/90">
+    <div className="flex-1 flex flex-col bg-slate-950 overflow-hidden select-none relative">
+      {/* 1A. Top App Bar with Question Name / CSV Filename & Clean Bottom Divider */}
+      <div className="px-3.5 py-2.5 bg-slate-950 border-b border-slate-800/90 flex items-center justify-between gap-2 shrink-0">
         <button
-          onClick={() => setShowExitConfirm(true)}
-          className="w-8 h-8 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-400 hover:text-white"
+          type="button"
+          onClick={() => (isSubmitted ? onBack() : setShowExitConfirm(true))}
+          aria-label="Back"
+          className="w-9 h-9 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-300 hover:text-white shrink-0"
         >
           <ArrowLeft className="w-4 h-4" />
         </button>
 
-        <div className="text-center">
-          <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-wider block">
-            {quiz.title}
+        <div className="flex-1 min-w-0">
+          <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
+            Question Name
           </span>
-          <span className="text-xs font-bold text-white">
-            Q.{currentQ.questionNumber} of {questions.length}
-          </span>
+          <h2 className="text-xs font-bold text-white truncate font-bengali">
+            {quizTitle}
+          </h2>
         </div>
 
-        <div className="flex items-center gap-1 px-2.5 py-1 rounded-full border border-slate-800 bg-slate-900 text-emerald-400 text-[11px] font-mono font-bold">
+        <span className="text-[11px] font-mono font-semibold tabular-nums text-slate-300 bg-slate-900 border border-slate-800 px-2.5 py-1 rounded-lg shrink-0">
+          {answeredCount}/{questions.length}
+        </span>
+      </div>
+
+      {/* 1B. Right-Aligned Countdown Timer Pill Badge directly below header */}
+      <div className="px-3.5 pt-2.5 pb-1.5 flex items-center justify-between bg-slate-950 shrink-0">
+        <span className="text-[11px] text-slate-400 font-medium">
+          {isSubmitted ? (
+            <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+              <Lock className="w-3 h-3" /> Submitted • Answers Locked
+            </span>
+          ) : (
+            <span>BCS Scoring: +1 / -0.5</span>
+          )}
+        </span>
+
+        <div
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-mono font-bold tabular-nums ${
+            isSubmitted
+              ? 'bg-slate-900 border-slate-700 text-slate-400'
+              : timeLeft <= 300
+              ? 'bg-rose-950/60 border-rose-500/50 text-rose-300'
+              : 'bg-slate-900 border-slate-700 text-emerald-400'
+          }`}
+        >
           <Clock className="w-3 h-3" />
-          <span>{Math.floor(timeLeft / 60)}:{(timeLeft % 60).toString().padStart(2, '0')}</span>
+          <span>120M</span>
+          <span className="text-slate-600">•</span>
+          <span>{formatTimer(timeLeft)}</span>
         </div>
       </div>
 
-      {/* Question Cards matching sketch: Q.1, Q.2 */}
-      <div className="flex-1 p-4 pb-8 flex flex-col justify-between">
-        <div>
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 mb-4 shadow-md">
-            <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded uppercase block mb-1.5 w-fit">
-              Q.{currentQ.questionNumber} • {currentQ.subjectNameBn}
-            </span>
-            <h3 className="text-xs font-bold text-white leading-relaxed">{currentQ.question}</h3>
-          </div>
+      {/* 2. Horizontal Scrollable Subject Filter Bar (Touch, Wheel & Drag Scrollable) */}
+      <div className="relative py-2 border-b border-slate-800/80 bg-slate-950 shrink-0">
+        {canScrollLeft && (
+          <div className="pointer-events-none absolute left-0 top-0 bottom-0 w-7 bg-gradient-to-r from-slate-950 to-transparent z-10" />
+        )}
+        {canScrollRight && (
+          <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-slate-950 to-transparent z-10" />
+        )}
+        <div
+          ref={subjectBarRef}
+          onScroll={updateSubjectScrollHints}
+          onWheel={handleSubjectWheel}
+          onMouseDown={handleSubjectMouseDown}
+          onMouseMove={handleSubjectMouseMove}
+          onMouseUp={handleSubjectMouseUpOrLeave}
+          onMouseLeave={handleSubjectMouseUpOrLeave}
+          className="w-full overflow-x-auto no-scrollbar touch-pan-x overscroll-x-contain cursor-grab active:cursor-grabbing"
+        >
+          <div className="flex flex-nowrap items-center gap-2 w-max px-3.5">
+            {subjectTabs.map((subject) => {
+              const isActive = selectedSubject === subject;
+              const count =
+                subject === 'All'
+                  ? questions.length
+                  : questions.filter((q) => q.subject === subject).length;
 
-          {/* Options matching sketch: A. B. C. D. */}
-          <div className="space-y-2 mb-4">
-            {currentQ.options.map((opt) => {
-              const isSelected = selectedOptionId === opt.id;
               return (
                 <button
-                  key={opt.id}
-                  onClick={() => handleSelectOption(opt.id)}
-                  className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between gap-2.5 ${
-                    isSelected
-                      ? 'bg-emerald-950/40 border-emerald-500 text-emerald-200 shadow-md'
-                      : 'bg-slate-900/90 border-slate-800 text-slate-300 hover:border-slate-700'
+                  key={subject}
+                  ref={(node) => {
+                    pillRefs.current[subject] = node;
+                  }}
+                  type="button"
+                  onClick={() => {
+                    if (dragStateRef.current.dragged) {
+                      dragStateRef.current.dragged = false;
+                      return;
+                    }
+                    handleSubjectSelect(subject);
+                  }}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold font-bengali whitespace-nowrap border transition-all shrink-0 cursor-pointer ${
+                    isActive
+                      ? 'bg-emerald-500 border-emerald-400 text-slate-950 font-bold shadow-sm'
+                      : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700 hover:text-white'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                    <span
-                      className={`w-6 h-6 rounded-lg flex items-center justify-center text-[10px] font-bold shrink-0 ${
-                        isSelected ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      {opt.label}.
-                    </span>
-                    <span className="text-xs leading-snug">{opt.text}</span>
-                  </div>
-                  {isSelected && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+                  {subject} <span className={isActive ? 'text-slate-900/80' : 'text-slate-500'}>({count})</span>
                 </button>
               );
             })}
           </div>
         </div>
-
-        {/* Buttons */}
-        <div className="flex items-center justify-between gap-2 pt-2">
-          {currentIndex > 0 && (
-            <button
-              onClick={() => setCurrentIndex((i) => i - 1)}
-              className="py-2.5 px-4 bg-slate-900 border border-slate-800 text-slate-300 rounded-xl text-xs font-semibold"
-            >
-              Previous
-            </button>
-          )}
-
-          {currentIndex < questions.length - 1 ? (
-            <button
-              onClick={() => setCurrentIndex((i) => i + 1)}
-              className="flex-1 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs flex items-center justify-center gap-1 shadow-md"
-            >
-              <span>Next Q.{currentIndex + 2}</span>
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          ) : (
-            <button
-              onClick={handleFinish}
-              disabled={submitMutation.isPending}
-              className="flex-1 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl text-xs flex items-center justify-center gap-1 shadow-md"
-            >
-              Submit Exam
-            </button>
-          )}
-        </div>
       </div>
 
+      {/* 3. Main Scrollable Question Feed (FlatList Style) */}
+      <div
+        ref={feedScrollRef}
+        className="flex-1 overflow-y-auto px-3.5 pt-3 pb-24 space-y-3.5"
+      >
+        {/* Top Score Summary Banner — Revealed ONLY After Submit */}
+        {isSubmitted && submissionResult && (
+          <div className="rounded-2xl bg-slate-900 border border-emerald-500/40 p-3.5 shadow-lg">
+            <div className="flex items-center justify-between mb-2.5">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block">
+                  BCS Score Summary (+1 / -0.5)
+                </span>
+                <div className="flex items-baseline gap-1.5 mt-0.5">
+                  <span className="text-2xl font-extrabold text-white font-mono tabular-nums">
+                    {submissionResult.netScore.toFixed(2)}
+                  </span>
+                  <span className="text-xs text-slate-400 font-mono">
+                    / {submissionResult.totalQuestions} Marks
+                  </span>
+                </div>
+              </div>
+              <div className="text-right">
+                <span className="text-xs font-bold text-emerald-400 font-mono tabular-nums block">
+                  {submissionResult.accuracyPercentage}% Accuracy
+                </span>
+                <span className="text-[10px] text-slate-400 font-mono tabular-nums">
+                  Neg: -{submissionResult.negativeMarks.toFixed(2)}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 mb-3 text-center">
+              <div className="bg-emerald-950/35 border border-emerald-500/30 rounded-xl py-1.5">
+                <span className="text-xs font-bold text-emerald-400 font-mono tabular-nums block">
+                  {submissionResult.correctCount}
+                </span>
+                <span className="text-[10px] text-slate-400">Correct (+1)</span>
+              </div>
+              <div className="bg-rose-950/35 border border-rose-500/30 rounded-xl py-1.5">
+                <span className="text-xs font-bold text-rose-400 font-mono tabular-nums block">
+                  {submissionResult.wrongCount}
+                </span>
+                <span className="text-[10px] text-slate-400">Wrong (-0.5)</span>
+              </div>
+              <div className="bg-slate-950 border border-slate-800 rounded-xl py-1.5">
+                <span className="text-xs font-bold text-slate-300 font-mono tabular-nums block">
+                  {submissionResult.skippedCount}
+                </span>
+                <span className="text-[10px] text-slate-400">Skipped (0)</span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenResult}
+                className="flex-1 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl text-[11px] font-bold transition-colors cursor-pointer"
+              >
+                Result Chart
+              </button>
+              <button
+                type="button"
+                onClick={onOpenAttempted}
+                className="flex-1 py-2 bg-slate-950 border border-slate-700 hover:border-slate-600 text-slate-200 rounded-xl text-[11px] font-bold transition-colors cursor-pointer"
+              >
+                Attempted Filter
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Continuous Vertical List of Questions */}
+        {filteredQuestions.map((q) => {
+          const selectedOptId = answers[q.id];
+          const reviewItem = reviewMap.get(q.id);
+          const isSkippedAfterSubmit = isSubmitted && (reviewItem ? reviewItem.isSkipped : !selectedOptId);
+          const isCorrectAfterSubmit = isSubmitted && Boolean(reviewItem?.isCorrect);
+
+          return (
+            <article
+              key={q.id}
+              className="bg-slate-900/90 border border-slate-800/90 rounded-2xl p-3.5 shadow-sm"
+            >
+              {/* Question Header Row */}
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-white font-mono tabular-nums">
+                    Q.{q.sl || q.questionNumber}.
+                  </span>
+                  <span className="text-[10px] font-semibold font-bengali text-slate-300 bg-slate-950 border border-slate-800 px-2 py-0.5 rounded-md">
+                    {q.subject}
+                  </span>
+                </div>
+
+                {isSubmitted && (
+                  <span
+                    className={`text-[10px] font-bold font-mono px-2 py-0.5 rounded-full ${
+                      isCorrectAfterSubmit
+                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                        : isSkippedAfterSubmit
+                        ? 'bg-slate-800 text-slate-400 border border-slate-700'
+                        : 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
+                    }`}
+                  >
+                    {isCorrectAfterSubmit
+                      ? '+1.00'
+                      : isSkippedAfterSubmit
+                      ? '0.00'
+                      : '-0.50'}
+                  </span>
+                )}
+              </div>
+
+              {/* Question Text in Hind Siliguri */}
+              <h3 className="text-[14px] font-semibold text-slate-100 leading-relaxed font-bengali mb-3">
+                {q.question}
+              </h3>
+
+              {/* Four Touch-Friendly Option Cards (A, B, C, D) */}
+              <div className="space-y-2">
+                {q.options.map((opt) => {
+                  const isSelected = selectedOptId === opt.id;
+                  const isCorrectOption = Boolean(reviewItem && opt.id === reviewItem.correctOptionId);
+
+                  // Strictly neutral highlight BEFORE submit; green/red ONLY AFTER submit
+                  let cardClasses =
+                    'bg-slate-950/90 border-slate-800 text-slate-200 hover:border-slate-600';
+                  let badgeClasses = 'bg-slate-800 text-slate-300 border border-slate-700';
+
+                  if (!isSubmitted) {
+                    if (isSelected) {
+                      cardClasses =
+                        'bg-slate-800 border-slate-300 text-white shadow-sm';
+                      badgeClasses =
+                        'bg-slate-100 text-slate-950 border border-white font-bold';
+                    }
+                  } else {
+                    if (isCorrectOption) {
+                      cardClasses =
+                        'bg-emerald-950/50 border-emerald-500 text-emerald-100';
+                      badgeClasses =
+                        'bg-emerald-500 text-slate-950 border border-emerald-400 font-bold';
+                    } else if (isSelected && !isCorrectOption) {
+                      cardClasses =
+                        'bg-rose-950/50 border-rose-500 text-rose-100';
+                      badgeClasses =
+                        'bg-rose-500 text-white border border-rose-400 font-bold';
+                    } else {
+                      cardClasses =
+                        'bg-slate-950/50 border-slate-800/70 text-slate-500 opacity-75';
+                      badgeClasses =
+                        'bg-slate-900 text-slate-500 border border-slate-800';
+                    }
+                  }
+
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isSubmitted}
+                      onClick={() => handleSelectOption(q.id, opt.id)}
+                      className={`w-full min-h-[44px] text-left px-3 py-2.5 rounded-xl border transition-all flex items-center justify-between gap-2.5 ${cardClasses} ${
+                        isSubmitted ? 'cursor-default' : 'cursor-pointer active:scale-[0.99]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                        <span
+                          className={`w-6 h-6 rounded-lg flex items-center justify-center text-[11px] font-mono shrink-0 ${badgeClasses}`}
+                        >
+                          {opt.label}
+                        </span>
+                        <span className="text-[13px] leading-snug font-bengali break-words">
+                          {opt.text}
+                        </span>
+                      </div>
+
+                      {!isSubmitted && isSelected && (
+                        <span className="w-2.5 h-2.5 rounded-full bg-slate-100 shrink-0" />
+                      )}
+                      {isSubmitted && isCorrectOption && (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      )}
+                      {isSubmitted && isSelected && !isCorrectOption && (
+                        <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Detailed Explanation Card — Completely Hidden Before Submit, Revealed Directly Below After Submit */}
+              {isSubmitted && reviewItem && (
+                <div className="mt-3 pt-3 border-t border-slate-800">
+                  <div className="rounded-xl bg-slate-950 border border-emerald-500/25 p-3">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                        <Sparkles className="w-3 h-3" /> Detailed Explanation
+                      </span>
+                      <span className="text-[10px] font-semibold text-emerald-300 font-bengali">
+                        Ans: ({reviewItem.correctOption}) {reviewItem.correctAnswer}
+                      </span>
+                    </div>
+                    <MarkdownText content={reviewItem.explanation} />
+                  </div>
+                </div>
+              )}
+            </article>
+          );
+        })}
+      </div>
+
+      {/* 4. Sticky Bottom Navigation Bar: [ < ]  [ Submit ]  [ > ] */}
+      <div className="absolute bottom-0 inset-x-0 px-3.5 py-2.5 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 flex items-center justify-between gap-2.5 z-30">
+        <button
+          type="button"
+          onClick={handlePrevSubjectOrScrollUp}
+          aria-label="Previous subject or scroll up"
+          title={currentTabIdx > 0 ? `Switch to ${subjectTabs[currentTabIdx - 1]}` : 'Scroll up'}
+          className="w-11 h-11 rounded-full bg-slate-900 border border-slate-700 hover:border-slate-500 text-slate-200 flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0"
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+
+        {!isSubmitted ? (
+          <button
+            type="button"
+            disabled={submitMutation.isPending}
+            onClick={() => setShowSubmitConfirm(true)}
+            className="flex-1 h-11 rounded-full bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
+          >
+            <span>{submitMutation.isPending ? 'Evaluating...' : 'Submit'}</span>
+            <span className="text-[11px] font-mono bg-slate-950/15 px-2 py-0.5 rounded-full">
+              {answeredCount}/{questions.length}
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onRetake}
+            className="flex-1 h-11 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Retake Quiz</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={handleNextSubjectOrScrollDown}
+          aria-label="Next subject or scroll down"
+          title={
+            currentTabIdx < subjectTabs.length - 1
+              ? `Switch to ${subjectTabs[currentTabIdx + 1]}`
+              : 'Scroll down'
+          }
+          className="w-11 h-11 rounded-full bg-slate-900 border border-slate-700 hover:border-slate-500 text-slate-200 flex items-center justify-center active:scale-95 transition-all cursor-pointer shrink-0"
+        >
+          <ChevronRight className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Submit Confirmation Modal */}
+      {showSubmitConfirm && (
+        <div className="absolute inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
+          <div className="w-full max-w-xs bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl">
+            <h4 className="text-sm font-bold text-white mb-1">Submit Quiz?</h4>
+            <p className="text-xs text-slate-400 leading-relaxed mb-3">
+              Submitting will stop the countdown timer, lock your selections, calculate your BCS score (+1 / -0.5), and unlock all detailed explanations.
+            </p>
+            <div className="grid grid-cols-2 gap-2 mb-4 text-center">
+              <div className="bg-slate-950 border border-slate-800 rounded-xl py-2">
+                <span className="text-sm font-bold text-emerald-400 font-mono tabular-nums block">
+                  {answeredCount}
+                </span>
+                <span className="text-[10px] text-slate-400">Answered</span>
+              </div>
+              <div className="bg-slate-950 border border-slate-800 rounded-xl py-2">
+                <span className="text-sm font-bold text-slate-300 font-mono tabular-nums block">
+                  {questions.length - answeredCount}
+                </span>
+                <span className="text-[10px] text-slate-400">Unanswered</span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSubmitConfirm(false)}
+                className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSubmit}
+                className="flex-1 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Confirm Submit
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Exit Confirmation Modal */}
       {showExitConfirm && (
         <div className="absolute inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
           <div className="w-full max-w-xs bg-slate-900 border border-slate-800 rounded-2xl p-5 text-center">
             <AlertTriangle className="w-6 h-6 text-amber-400 mx-auto mb-2" />
-            <h4 className="text-sm font-bold text-white mb-1">Exit Ongoing Exam?</h4>
-            <p className="text-[11px] text-slate-400 mb-4">Answers will be evaluated with negative marking.</p>
+            <h4 className="text-sm font-bold text-white mb-1">Exit Ongoing Quiz?</h4>
+            <p className="text-[11px] text-slate-400 mb-4">
+              Your current selections ({answeredCount}/{questions.length}) will not be saved.
+            </p>
             <div className="space-y-2">
               <button
+                type="button"
                 onClick={() => setShowExitConfirm(false)}
-                className="w-full py-2 bg-emerald-500 text-slate-950 rounded-xl text-xs font-bold"
+                className="w-full py-2 bg-emerald-500 text-slate-950 rounded-xl text-xs font-bold cursor-pointer"
               >
-                Continue
+                Continue Quiz
               </button>
               <button
+                type="button"
                 onClick={() => {
                   setShowExitConfirm(false);
                   onBack();
                 }}
-                className="w-full py-2 bg-slate-800 text-rose-400 rounded-xl text-xs"
+                className="w-full py-2 bg-slate-800 text-rose-400 rounded-xl text-xs font-semibold cursor-pointer"
               >
                 Exit to Home
               </button>
@@ -972,11 +1641,11 @@ function SimulatorResultScreen({
   const wrongCount = result?.wrongCount ?? 1;
   const skippedCount = result?.skippedCount ?? 1;
   const totalQuestions = result?.totalQuestions ?? 6;
-  const netScore = result?.netScore ?? 3.75;
+  const netScore = result?.netScore ?? 3.5;
 
-  const correctPct = Math.round((correctCount / totalQuestions) * 100);
-  const wrongPct = Math.round((wrongCount / totalQuestions) * 100);
-  const skippedPct = 100 - (correctPct + wrongPct);
+  const correctPct = totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
+  const wrongPct = totalQuestions > 0 ? Math.round((wrongCount / totalQuestions) * 100) : 0;
+  const skippedPct = Math.max(0, 100 - (correctPct + wrongPct));
 
   return (
     <div className="flex-1 flex flex-col bg-slate-950 overflow-y-auto px-4 pt-4 pb-8 select-none">
@@ -1049,72 +1718,91 @@ function SimulatorResultScreen({
 }
 
 // -------------------------------------------------------------
-// Screen 6: Attempted Answer Screen (বাংলা, ইংরেজি, GK tabs)
+// Screen 6: Attempted Answer Screen (Dynamic Subject Tabs, Correct vs Wrong)
 // -------------------------------------------------------------
-const DEFAULT_SIMULATOR_REVIEWS = [
+const DEFAULT_SIMULATOR_REVIEWS: QuestionReviewItem[] = [
   {
-    questionId: 'bnk-1',
+    questionId: 'bcs-1',
+    sl: 1,
     questionNumber: 1,
-    subject: 'bangla' as const,
+    subject: 'বাংলা',
     subjectNameBn: 'বাংলা',
-    question: 'কোন বানানটি শুদ্ধ?',
+    question: 'নিচের কোন বানানটি বাংলা একাডেমি প্রমিত বানান রীতি অনুযায়ী শুদ্ধ?',
     selectedOptionId: 'opt-c',
+    correctOption: 'B',
     correctOptionId: 'opt-b',
+    correctAnswer: 'মুহূর্ত',
     isCorrect: false,
     isSkipped: false,
-    explanation: 'শুদ্ধ বানান হলো "মুহূর্ত" (ম-এ হ্রস্ব উ-কার, হ-এ দীর্ঘ ঊ-কার, রেফ ত)।',
+    explanation: '**সঠিক উত্তর: (B) মুহূর্ত**\n\n- শুদ্ধ বানান গঠনে: `ম + ু + হ + ূ + র + ত` = **মুহূর্ত**।',
     options: [
-      { id: 'opt-a', label: 'A' as const, text: 'মুহূর্মুহু' },
-      { id: 'opt-b', label: 'B' as const, text: 'মুহূর্ত' },
-      { id: 'opt-c', label: 'C' as const, text: 'মূহুর্ত' },
+      { id: 'opt-a', label: 'A', text: 'মূহুর্ত' },
+      { id: 'opt-b', label: 'B', text: 'মুহূর্ত' },
+      { id: 'opt-c', label: 'C', text: 'মুহূর্মুহু' },
+      { id: 'opt-d', label: 'D', text: 'মূহূর্মূহূ' },
     ],
   },
   {
-    questionId: 'bnk-2',
+    questionId: 'bcs-2',
+    sl: 2,
     questionNumber: 2,
-    subject: 'bangla' as const,
+    subject: 'বাংলা',
     subjectNameBn: 'বাংলা',
-    question: '"কাজী নজরুল ইসলাম" কোন পত্রিকার সম্পাদক ছিলেন?',
+    question: 'চর্যাপদের আদি কবি হিসেবে পরিচিত কে?',
     selectedOptionId: 'opt-a',
+    correctOption: 'A',
     correctOptionId: 'opt-a',
+    correctAnswer: 'লুইপা',
     isCorrect: true,
     isSkipped: false,
-    explanation: '১৯২২ সালে প্রকাশিত অর্ধ-সাপ্তাহিক "ধূমকেতু" পত্রিকার সম্পাদক ছিলেন কাজী নজরুল ইসলাম।',
+    explanation: '**সঠিক উত্তর: (A) লুইপা**\n\n- চর্যাপদের প্রথম পদ রচনা করেন **লুইপা**, তাই তাঁকে চর্যাপদের আদি কবি বলা হয়।',
     options: [
-      { id: 'opt-a', label: 'A' as const, text: 'ধূমকেতু' },
-      { id: 'opt-b', label: 'B' as const, text: 'সবুজপত্র' },
+      { id: 'opt-a', label: 'A', text: 'লুইপা' },
+      { id: 'opt-b', label: 'B', text: 'কাহ্নপা' },
+      { id: 'opt-c', label: 'C', text: 'ভুসুকুপা' },
+      { id: 'opt-d', label: 'D', text: 'শবরপা' },
     ],
   },
   {
-    questionId: 'bnk-3',
+    questionId: 'bcs-3',
+    sl: 3,
     questionNumber: 3,
-    subject: 'english' as const,
-    subjectNameBn: 'ইংরেজি',
-    question: 'Choose the correct synonym of "Paucity":',
+    subject: 'Eng',
+    subjectNameBn: 'Eng',
+    question: 'Choose the most appropriate synonym for the word "Paucity":',
     selectedOptionId: 'opt-b',
+    correctOption: 'A',
     correctOptionId: 'opt-a',
+    correctAnswer: 'Scarcity',
     isCorrect: false,
     isSkipped: false,
-    explanation: '"Paucity" means scarcity or insufficiency.',
+    explanation: '**Correct Answer: (A) Scarcity**\n\n- **Paucity** means scarcity or insufficiency.',
     options: [
-      { id: 'opt-a', label: 'A' as const, text: 'Scarcity' },
-      { id: 'opt-b', label: 'B' as const, text: 'Surplus' },
+      { id: 'opt-a', label: 'A', text: 'Scarcity' },
+      { id: 'opt-b', label: 'B', text: 'Surplus' },
+      { id: 'opt-c', label: 'C', text: 'Abundance' },
+      { id: 'opt-d', label: 'D', text: 'Affluence' },
     ],
   },
   {
-    questionId: 'bnk-4',
+    questionId: 'bcs-4',
+    sl: 4,
     questionNumber: 4,
-    subject: 'english' as const,
-    subjectNameBn: 'ইংরেজি',
-    question: 'The committee has submitted ___ report on time.',
-    selectedOptionId: 'opt-a',
-    correctOptionId: 'opt-a',
+    subject: 'Math',
+    subjectNameBn: 'Math',
+    question: 'যদি x + 1/x = 4 হয়, তবে x² + 1/x² এর মান কত?',
+    selectedOptionId: 'opt-b',
+    correctOption: 'B',
+    correctOptionId: 'opt-b',
+    correctAnswer: '14',
     isCorrect: true,
     isSkipped: false,
-    explanation: 'Singular neuter pronoun "its" is used for collective nouns acting as a single unit.',
+    explanation: '**সঠিক উত্তর: (B) 14**\n\n- `x² + 1/x² = (x + 1/x)² - 2 = 16 - 2 = 14`।',
     options: [
-      { id: 'opt-a', label: 'A' as const, text: 'its' },
-      { id: 'opt-b', label: 'B' as const, text: 'their' },
+      { id: 'opt-a', label: 'A', text: '12' },
+      { id: 'opt-b', label: 'B', text: '14' },
+      { id: 'opt-c', label: 'C', text: '16' },
+      { id: 'opt-d', label: 'D', text: '18' },
     ],
   },
 ];
@@ -1126,14 +1814,20 @@ function SimulatorAttemptedScreen({
   result: SubmitQuizResponse | null;
   onBack: () => void;
 }) {
-  const [subjectFilter, setSubjectFilter] = useState<'all' | 'bangla' | 'english' | 'gk'>('all');
+  const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'correct' | 'wrong'>('all');
 
+  const allItems = useMemo(() => result?.review || DEFAULT_SIMULATOR_REVIEWS, [result?.review]);
+
+  const subjectTabs = useMemo(() => {
+    const subjects = extractUniqueSubjects(allItems);
+    return [{ id: 'all', label: 'All' }, ...subjects.map((s) => ({ id: s, label: s }))];
+  }, [allItems]);
+
   const subjectFiltered = useMemo(() => {
-    const items = result?.review || DEFAULT_SIMULATOR_REVIEWS;
-    if (subjectFilter === 'all') return items;
-    return items.filter((i) => i.subject === subjectFilter);
-  }, [result?.review, subjectFilter]);
+    if (subjectFilter === 'all') return allItems;
+    return allItems.filter((i) => i.subject === subjectFilter);
+  }, [allItems, subjectFilter]);
 
   const corrects = useMemo(() => subjectFiltered.filter((i) => i.isCorrect), [subjectFiltered]);
   const wrongs = useMemo(() => subjectFiltered.filter((i) => !i.isCorrect), [subjectFiltered]);
@@ -1156,24 +1850,20 @@ function SimulatorAttemptedScreen({
         </button>
         <div className="text-center">
           <span className="text-xs font-bold text-white block">Attempted Answer Screen</span>
-          <span className="text-[10px] text-slate-400">বাংলা, ইংরেজি, GK উত্তরমালা</span>
+          <span className="text-[10px] text-slate-400 font-bengali">উত্তরমালা ও বিস্তারিত ব্যাখ্যা</span>
         </div>
         <div className="w-8" />
       </div>
 
-      {/* Subject Tabs matching sketch: [ বাংলা ] [ ইংরেজি ] [ GK ] */}
-      <div className="flex gap-1.5 p-2.5 bg-slate-900/60 border-b border-slate-800 overflow-x-auto">
-        {[
-          { id: 'all', label: 'All' },
-          { id: 'bangla', label: 'বাংলা' },
-          { id: 'english', label: 'ইংরেজি' },
-          { id: 'gk', label: 'GK' },
-        ].map((tab) => (
+      {/* Dynamic Subject Tabs */}
+      <div className="flex gap-1.5 p-2.5 bg-slate-900/60 border-b border-slate-800 overflow-x-auto no-scrollbar">
+        {subjectTabs.map((tab) => (
           <button
             key={tab.id}
-            onClick={() => setSubjectFilter(tab.id as any)}
-            className={`px-3 py-1 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
-              subjectFilter === tab.id ? 'bg-emerald-500 text-slate-950' : 'bg-slate-950 text-slate-400'
+            type="button"
+            onClick={() => setSubjectFilter(tab.id)}
+            className={`px-3 py-1 rounded-full text-xs font-bold font-bengali transition-all whitespace-nowrap cursor-pointer ${
+              subjectFilter === tab.id ? 'bg-emerald-500 text-slate-950' : 'bg-slate-950 text-slate-400 border border-slate-800'
             }`}
           >
             {tab.label}
@@ -1181,7 +1871,7 @@ function SimulatorAttemptedScreen({
         ))}
       </div>
 
-      {/* Two Column Layout matching sketch: Correct (Q.2, Q.4) vs Wrong (Q.1, Q.3) */}
+      {/* Two Column Layout matching sketch: Correct vs Wrong */}
       <div className="p-4 space-y-4">
         <div className="grid grid-cols-2 gap-2 text-center">
           <button
@@ -1197,7 +1887,7 @@ function SimulatorAttemptedScreen({
           >
             <span className="text-xs font-bold text-emerald-400 block underline">Correct</span>
             <span className="text-[11px] text-slate-300 mt-1 block">
-              {corrects.map((q) => `Q.${q.questionNumber}`).join(', ') || 'None'}
+              {corrects.map((q) => `Q.${q.sl || q.questionNumber}`).join(', ') || 'None'}
             </span>
             <span className="text-[9px] text-emerald-300/80 mt-1 block">
               {statusFilter === 'correct' ? 'Filtered • Tap for All' : 'Tap to view Correct'}
@@ -1217,7 +1907,7 @@ function SimulatorAttemptedScreen({
           >
             <span className="text-xs font-bold text-rose-400 block underline">Wrong</span>
             <span className="text-[11px] text-slate-300 mt-1 block">
-              {wrongs.map((q) => `Q.${q.questionNumber}`).join(', ') || 'None'}
+              {wrongs.map((q) => `Q.${q.sl || q.questionNumber}`).join(', ') || 'None'}
             </span>
             <span className="text-[9px] text-rose-300/80 mt-1 block">
               {statusFilter === 'wrong' ? 'Filtered • Tap for All' : 'Tap to view Wrong'}
@@ -1276,33 +1966,35 @@ function SimulatorAttemptedScreen({
                   }`}
                 >
                   <div className="flex items-center justify-between mb-1">
-                    <span className="font-bold text-white">Q.{item.questionNumber} ({item.subjectNameBn})</span>
-                    <span className={`text-[10px] font-bold ${item.isCorrect ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {item.isCorrect ? 'Correct (+1.0)' : 'Wrong (-0.25)'}
+                    <span className="font-bold text-white font-bengali">
+                      Q.{item.sl || item.questionNumber} ({item.subject})
+                    </span>
+                    <span className={`text-[10px] font-bold font-mono ${item.isCorrect ? 'text-emerald-400' : item.isSkipped ? 'text-slate-400' : 'text-rose-400'}`}>
+                      {item.isCorrect ? 'Correct (+1.0)' : item.isSkipped ? 'Skipped (0.0)' : 'Wrong (-0.50)'}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-200 mb-2">{item.question}</p>
+                  <p className="text-[12px] text-slate-200 mb-2 font-bengali leading-relaxed">{item.question}</p>
 
-                  <div className="bg-slate-950 p-2 rounded-lg text-[10px] space-y-0.5 mb-2">
-                    <div className="flex items-center justify-between">
+                  <div className="bg-slate-950 p-2 rounded-lg text-[10px] space-y-0.5 mb-2 font-bengali">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-slate-400">Your pick:</span>
                       <span className={item.isCorrect ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
                         {selectedOpt ? `(${selectedOpt.label}) ${selectedOpt.text}` : 'Skipped'}
                       </span>
                     </div>
                     {!item.isCorrect && (
-                      <div className="flex items-center justify-between pt-1 border-t border-slate-900">
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-900">
                         <span className="text-slate-400">Correct:</span>
                         <span className="text-emerald-400 font-bold">
-                          {correctOpt ? `(${correctOpt.label}) ${correctOpt.text}` : ''}
+                          {correctOpt ? `(${correctOpt.label}) ${correctOpt.text}` : item.correctAnswer}
                         </span>
                       </div>
                     )}
                   </div>
 
-                  <div className="bg-emerald-950/20 border border-emerald-500/20 p-2 rounded text-[10px] text-slate-300">
-                    <span className="font-bold text-emerald-400 block mb-0.5">ব্যাখ্যা (Explanation):</span>
-                    {item.explanation}
+                  <div className="bg-emerald-950/20 border border-emerald-500/20 p-2.5 rounded-lg">
+                    <span className="font-bold text-[10px] text-emerald-400 block mb-1">ব্যাখ্যা (Detailed Explanation):</span>
+                    <MarkdownText content={item.explanation} />
                   </div>
                 </div>
               );

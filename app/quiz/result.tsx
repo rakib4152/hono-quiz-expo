@@ -24,9 +24,9 @@ export default function ResultScreen() {
   const correctCount = result?.correctCount ?? 4;
   const wrongCount = result?.wrongCount ?? 1;
   const skippedCount = result?.skippedCount ?? 1;
-  const netScore = result?.netScore ?? 3.75;
+  const netScore = result?.netScore ?? 3.5;
   const rawScore = result?.rawScore ?? 4.0;
-  const negativeMarks = result?.negativeMarks ?? 0.25;
+  const negativeMarks = result?.negativeMarks ?? 0.5;
   const timeSpent = result?.timeSpentSeconds ?? 142;
   const meritRank = result?.meritRank ?? 4;
 
@@ -123,7 +123,7 @@ export default function ResultScreen() {
             <Text className="text-xs font-bold text-emerald-400">+{rawScore.toFixed(2)}</Text>
           </View>
           <View className="flex-row items-center justify-between mb-3 pb-3 border-b border-slate-800/80">
-            <Text className="text-xs font-semibold text-slate-400">Negative Marks (-0.25 each):</Text>
+            <Text className="text-xs font-semibold text-slate-400">Negative Marks (-0.50 each):</Text>
             <Text className="text-xs font-bold text-rose-400">-{negativeMarks.toFixed(2)}</Text>
           </View>
           <View className="flex-row items-center justify-between mb-3 pb-3 border-b border-slate-800/80">
